@@ -1,0 +1,146 @@
+diff --git a/apps/pengvin/src/stream_pager/backing.rs b/apps/pengvin/src/stream_pager/backing.rs
+index 443c9f0..13c6def 100644
+--- a/apps/pengvin/src/stream_pager/backing.rs
++++ b/apps/pengvin/src/stream_pager/backing.rs
+@@ -941,6 +941,18 @@ impl<V: Views> ProviderBacking<V> {
+         self.unbound(index, unbound)
+     }
+ 
++    /// Gives the block holding window-B address `b` its RAM back if it is bound to card memory.
++    /// A `host_only` placed chunk gets no card copy: the card reads its bytes at window B from the
++    /// title's RAM (the twin of window A), so no block such a chunk touches stays bound.
++    pub(crate) fn give_window_b_ram(&mut self, b: usize) -> bool {
++        if !self.vram || b < self.card.start || b >= self.card.end {
++            return false;
++        }
++        let index = (b - self.card.start) / GRAIN;
++        let bound = self.blocks.get(&index).is_some_and(|block| block.vram);
++        bound && self.unbind_block(index)
++    }
++
+     fn unbound(&mut self, index: usize, unbound: bool) -> bool {
+         let at = self.block_range(index).start;
+         let block = self.blocks.get_mut(&index).unwrap();
+diff --git a/apps/pengvin/src/stream_pager/held.rs b/apps/pengvin/src/stream_pager/held.rs
+index eccd9df..0957a1f 100644
+--- a/apps/pengvin/src/stream_pager/held.rs
++++ b/apps/pengvin/src/stream_pager/held.rs
+@@ -23,9 +23,11 @@ pub(super) enum Holder {
+     Hide,
+     /// The card-memory reclaimer's unbinds.
+     Reclaim,
++    /// The unbind of a block a `host_only` placed chunk touches (placement hook).
++    HostOnly,
+ }
+ 
+-pub(super) const HOLDERS: usize = 12;
++pub(super) const HOLDERS: usize = 13;
+ 
+ const NAMES: [&str; HOLDERS] = [
+     "alloc",
+@@ -40,6 +42,7 @@ const NAMES: [&str; HOLDERS] = [
+     "stats",
+     "hide",
+     "reclaim",
++    "host_only",
+ ];
+ 
+ /// Calls, ns waiting for the title's lock, ns waiting for the owner's, ns held, longest hold (ns,
+diff --git a/apps/pengvin/src/stream_pager/ledger.rs b/apps/pengvin/src/stream_pager/ledger.rs
+index 1ba6441..45b4414 100644
+--- a/apps/pengvin/src/stream_pager/ledger.rs
++++ b/apps/pengvin/src/stream_pager/ledger.rs
+@@ -421,13 +421,14 @@ fn flush_held_here(site: usize) {
+ }
+ 
+ /// The title placed the resource of `map`; `caller` indexes the caller table.
++/// Returns any `HostOnly` chunks placed so window B restores their RAM twin.
+ ///
+ /// # Safety
+ /// `map` is the title's live resource map, its chunks placed.
+-pub(crate) unsafe fn placed(map: *const u8, caller: usize) {
++pub(crate) unsafe fn placed(map: *const u8, caller: usize) -> Vec<(usize, usize)> {
+     let s = switches();
+     if !s.vram {
+-        return;
++        return Vec::new();
+     }
+     if HELD.with_borrow(|h| !h.is_empty()) {
+         flush_held_here(2);
+@@ -436,9 +437,10 @@ pub(crate) unsafe fn placed(map: *const u8, caller: usize) {
+     // SAFETY: the caller's.
+     let Some(ranges) = (unsafe { read_map(map) }) else {
+         ledger(|l| l.tally.maps_unread += 1);
+-        return;
++        return Vec::new();
+     };
+     let held = matches!(family, PlaceFamily::MapData | PlaceFamily::PostFixup);
++    let mut host_only = Vec::new();
+     for range in ranges {
+         let (at, len) = (range.start, range.len());
+         let (placement, stale, copy) = ledger(|l| {
+@@ -451,8 +453,11 @@ pub(crate) unsafe fn placed(map: *const u8, caller: usize) {
+             HELD.with_borrow_mut(|h| h.push(placement));
+         } else if copy {
+             super::vram::place(placement, 0);
++        } else if family == PlaceFamily::HostOnly {
++            host_only.push((at, len));
+         }
+     }
++    host_only
+ }
+ 
+ /// A fix-up site's call was reached on this thread.
+diff --git a/apps/pengvin/src/stream_pager/startup.rs b/apps/pengvin/src/stream_pager/startup.rs
+index 411826c..c4e1176 100644
+--- a/apps/pengvin/src/stream_pager/startup.rs
++++ b/apps/pengvin/src/stream_pager/startup.rs
+@@ -1216,7 +1216,30 @@ fn placed_by(map: *const u8, caller: usize) {
+         unsafe { std::mem::transmute(runtime.addr(runtime.streamed.place.rva)) };
+     stock(map);
+     // SAFETY: the title's map, live until its caller clears it after this returns.
+-    unsafe { super::ledger::placed(map, caller) };
++    let host_only = unsafe { super::ledger::placed(map, caller) };
++    for (at, len) in host_only {
++        give_host_only_ram(runtime, at, len);
++    }
++}
++
++/// A `host_only` placed chunk (texture dictionary; ray-tracing structures) is never copied into
++/// card memory: the card reads its bytes at window B from the title's RAM, the twin of window A.
++/// Every block the chunk touches that is bound to card memory gives its card memory back here, so
++/// window B shows the title's RAM there again.
++fn give_host_only_ram(runtime: &Runtime, at: usize, len: usize) {
++    const BLOCK: usize = super::backing::GRAIN;
++    let Some(w) = super::ledger::windows() else { return };
++    let (mut b, end) = (w.b_of(at), w.b_of(at).saturating_add(len));
++    let mut owner = super::held::hold(super::held::Holder::HostOnly, &runtime.owner);
++    let Some(owner) = owner.as_mut() else { return };
++    while b < end {
++        owner.pager.host_mut().give_window_b_ram(b);
++        let next = (b & !(BLOCK - 1)).saturating_add(BLOCK);
++        if next <= b {
++            break;
++        }
++        b = next;
++    }
+ }
+ 
+ /// In place of the place function's call by caller `I` of the place-count table.
+diff --git a/crates/pengvin-shader/src/recode/buffers.rs b/crates/pengvin-shader/src/recode/buffers.rs
+index 355c172..292af13 100644
+--- a/crates/pengvin-shader/src/recode/buffers.rs
++++ b/crates/pengvin-shader/src/recode/buffers.rs
+@@ -7,9 +7,9 @@ use super::origin::{FROM_ELSEWHERE, FROM_MEMORY, Origins};
+ use super::scalars::{AND, BFE, Bits, OR, PACK_LL, SELECT, evaluate, is_move, is_select, lane_masks};
+ use super::*;
+ 
+-/// The driver's SMEM shadow bit, in an address's high word: bit 46 with amdgpu, bit 44 with our driver on
+-/// Windows, where a card address has 47 bits (`RADV_WDDM2_PRT_WA_CONTROL_BIT`).
+-pub(super) const ADDRESS_BIT: u32 = if cfg!(windows) { 12 } else { 14 };
++/// The driver's SMEM shadow bit, in an address's high word: bit 46 with amdgpu, bit 42 with our 44-bit driver on
++/// Windows (`RADV_WDDM2_PRT_WA_CONTROL_BIT`).
++pub(super) const ADDRESS_BIT: u32 = if cfg!(windows) { 10 } else { 14 };
+ const LEVEL: u32 = 1 << 24;
+ const FORMAT: u32 = 0x7f << 12;
+ const SWIZZLE: u32 = 3 << 30;

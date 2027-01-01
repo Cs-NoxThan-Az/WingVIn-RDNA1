@@ -1,0 +1,99 @@
+diff --git a/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.h b/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.h
+--- a/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.h
++++ b/src/amd/vulkan/winsys/wddm2/radv_wddm2_bo.h
+@@ -30,17 +30,18 @@
+ 
+ #include "radv_wddm2_winsys.h"
+ 
+-/* GPU VA layout. The title's own addresses, [4 MiB, 128 GiB), are left to the buffer that spans them
+- * (radv_wddm2_is_title_va). Everything RADV places itself has bit 45 set and bit 44 clear: the 32-bit heap
+- * (RADEON_FLAG_32BIT) is the first 4 GiB of it, the general heap follows, and the replay heap
+- * (RADEON_FLAG_REPLAYABLE) is 16 GiB from 2^45 + 2^43 on.
++/* GPU VA layout. Fits in 44-bit GPU VA (16 TiB) so RDNA 1 (Navi 10 / RX 5700 XT) works under WDDM2.
++ * The title's own addresses, [4 MiB, 128 GiB), are left to the buffer that spans them
++ * (radv_wddm2_is_title_va). Everything RADV places itself has bit 43 set and bit 42 clear: the 32-bit heap
++ * (RADEON_FLAG_32BIT) is the first 4 GiB of it, the general heap follows, and the replay heap
++ * (RADEON_FLAG_REPLAYABLE) is 16 GiB from 11 TiB on.
+  */
+-#define RADV_WDDM2_32BIT_HEAP_START  0x0000200000000000ull
+-#define RADV_WDDM2_HEAP_START        0x0000200100000000ull
+-#define RADV_WDDM2_REPLAY_HEAP_START 0x0000280000000000ull
++#define RADV_WDDM2_32BIT_HEAP_START  0x0000080000000000ull
++#define RADV_WDDM2_HEAP_START        0x0000080100000000ull
++#define RADV_WDDM2_REPLAY_HEAP_START 0x00000B0000000000ull
+ #define RADV_WDDM2_REPLAY_HEAP_SIZE  (4ull << 32)
+ /* The general heap's part that shows zeros where no buffer is (radv_wddm2_zeros_init). */
+-#define RADV_WDDM2_ZEROS_START       0x0000210000000000ull
++#define RADV_WDDM2_ZEROS_START       0x0000090000000000ull
+ /* No larger than needed: a Windows that builds page tables for zero pages (not Windows 11) takes memory for them. */
+ #define RADV_WDDM2_ZEROS_SIZE        (1ull << 38)
+ /* The start of its last 32 GiB, which no buffer gets: where a ray without a scene looks (radv_scene_address). */
+@@ -54,7 +55,7 @@
+  * buffers) a scalar load clears this bit and reads the zero-backed LOW alias; without it (title addresses) a
+  * scalar load sets this bit and reads the zero-backed alias above the title's.
+  */
+-#define RADV_WDDM2_PRT_WA_CONTROL_BIT 44
++#define RADV_WDDM2_PRT_WA_CONTROL_BIT 42
+ 
+ void radv_wddm2_unmap_around_title(struct radv_wddm2_winsys *ws);
+ void radv_wddm2_zeros_init(struct radv_wddm2_winsys *ws);
+diff --git a/src/amd/vulkan/nir/radv_nir_rt_common.c b/src/amd/vulkan/nir/radv_nir_rt_common.c
+--- a/src/amd/vulkan/nir/radv_nir_rt_common.c
++++ b/src/amd/vulkan/nir/radv_nir_rt_common.c
+@@ -814,7 +814,7 @@
+ static nir_def *
+ is_known(nir_builder *b, nir_def *at)
+ {
+-   return nir_ior(b, nir_ult_imm(b, nir_iadd_imm(b, at, -1), 63), nir_ult_imm(b, nir_iadd_imm(b, at, -0x4200), 0x80 - 16));
++   return nir_ior(b, nir_ult_imm(b, nir_iadd_imm(b, at, -1), 63), nir_ult_imm(b, nir_iadd_imm(b, at, -0x1200), 0x80 - 16));
+ }
+ 
+ /* Whether what an instance names as its own tree (`base`, as the card gives it: the address over 8, flags on top) is no
+@@ -842,7 +842,7 @@
+       return scene;
+    }
+    *usable = is_known(b, nir_u2u32(b, nir_ushr_imm(b, scene, 31)));
+-   return nir_bcsel(b, *usable, scene, nir_imm_int64(b, 0x210000000000ull + (1ull << 38) - (32ull << 30)));
++   return nir_bcsel(b, *usable, scene, nir_imm_int64(b, 0x090000000000ull + (1ull << 38) - (32ull << 30)));
+ }
+ 
+ nir_def *
+diff --git a/src/amd/vulkan/nir/radv_nir_lower_abi.c b/src/amd/vulkan/nir/radv_nir_lower_abi.c
+--- a/src/amd/vulkan/nir/radv_nir_lower_abi.c
++++ b/src/amd/vulkan/nir/radv_nir_lower_abi.c
+@@ -430,7 +430,8 @@ lower_abi_instr(nir_builder *b, nir_intrinsic_instr *intrin, void *state)
+       replacement = nir_imm_int(b, 0);
+       break;
+    case nir_intrinsic_load_provoking_vtx_amd:
+-      replacement = ac_nir_load_arg(b, &s->args->ac, s->args->ac.load_provoking_vtx);
++      replacement = s->gfx_level >= GFX10_3 ? ac_nir_load_arg(b, &s->args->ac, s->args->ac.load_provoking_vtx)
++                                           : nir_imm_int(b, 0);
+       break;
+    case nir_intrinsic_load_rasterization_primitive_amd:
+       /* Load the primitive topology from an user SGPR when it's unknown at compile time (GPL). */
+diff --git a/src/amd/vulkan/radv_shader.c b/src/amd/vulkan/radv_shader.c
+--- a/src/amd/vulkan/radv_shader.c
++++ b/src/amd/vulkan/radv_shader.c
+@@ -2594,7 +2594,8 @@ radv_postprocess_binary_config(const struct radv_compiler_info *compiler_info, s
+    case MESA_SHADER_FRAGMENT:
+       if (gfx_level >= GFX10 && gfx_level <= GFX11_7)
+          config->rsrc1 |= S_00B028_MEM_ORDERED(config->mem_ordered);
+-      config->rsrc1 |= S_00B028_LOAD_PROVOKING_VTX(info->ps.load_provoking_vtx);
++      if (gfx_level >= GFX10_3)
++         config->rsrc1 |= S_00B028_LOAD_PROVOKING_VTX(info->ps.load_provoking_vtx);
+       config->rsrc2 |= S_00B02C_SHARED_VGPR_CNT(num_shared_vgpr_blocks) | S_00B02C_EXCP_EN(excp_en) |
+                        S_00B02C_LOAD_COLLISION_WAVEID(info->ps.pops && gfx_level < GFX11);
+       break;
+diff --git a/src/amd/vulkan/radv_shader_info.c b/src/amd/vulkan/radv_shader_info.c
+--- a/src/amd/vulkan/radv_shader_info.c
++++ b/src/amd/vulkan/radv_shader_info.c
+@@ -819,6 +819,9 @@ static void
+ gather_shader_info_fs(enum amd_gfx_level gfx_level, const nir_shader *nir,
+                       const struct radv_graphics_state_key *gfx_state, struct radv_shader_info *info)
+ {
++   if (gfx_level < GFX10_3)
++      info->ps.load_provoking_vtx = false;
++
+    info->ps.num_inputs = util_bitcount64(nir->info.inputs_read);
+    info->ps.can_discard = nir->info.fs.uses_discard;
+    info->ps.early_fragment_test =
