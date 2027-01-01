@@ -40,11 +40,13 @@ Test system: Ryzen 5 7500F (6c/12t), 32 GB DDR5-6000, ASRock B850M Riptide WiFi 
 
 | Mode | Render Res | Provider | FPS | 1% Low | Frame Time | VRAM Used | Errors |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **TAAU 67%** (`2560x1080`, High) | `1696x720` | Built-in TAAU | 26.6–28.2 | 22.4–25.6 | 35.6 ms | `6,825–6,936 MB` | 0 |
+| **FSR 3.1.6 Quality + Apex NR 2× FG** (`2560x1080`, Balanced, `frame_warp = false`) | `1696x720` | FSR `3.1.6` + Apex NR V.B20 | **22.2–32.3 base (~44–64 shown)** | **17.4–24.3 base** | **30.6–44.9 ms base** | `6,565–6,740 MB` | 0 |
 | **TAAU 67%** (`1920x1080`, Balanced + `frame_warp`) | `1280x720` | Built-in TAAU | **30.3** *(peak 38.0)* | **24.3** | **32.6 ms** | `6,540 / 6,791 MB` | 0 |
-| **FSR 3 Quality + 2× FG** (`2560x1080`, High) | `1696x720` | FSR `3.1.6` + FG 2× | **21.0 base (~42 shown)** | 16.4 base | 46.6 ms base | `6,941 MB` | 0 |
+| **TAAU 67%** (`2560x1080`, High) | `1696x720` | Built-in TAAU | 26.6–28.2 | 22.4–25.6 | 35.6 ms | `6,825–6,936 MB` | 0 |
+| **FSR 3 Quality + 2× FG** (`2560x1080`, High) | `1696x720` | FSR `3.1.6` + FG 2× | 21.0 base (~42 shown) | 16.4 base | 46.6 ms base | `6,941 MB` | 0 |
 | **Native `2560x1080`** (Balanced, `rdna1_* = false`) | `2560x1080` | None | `21.3–23.3` | `20.9` | `42.9–44.1 ms` | `6,561 / 6,707 MB` | 0 |
 | **Native `1920x1080` (windowed)** (High) | `1920x1080` | None | `18.4–21.9` | `15.2–17.2` | `48.9–54.4 ms` | `6,789–6,804 MB` | 0 |
+| **Native `2560x1080`** (Perf, No FG, `frame_start = "off"`) | `2560x1080` | None | `17.8–20.5` | `15.5–18.3` | `48.6–56.4 ms` | `6,626 / 6,797 MB` | 0 |
 | **FSR 3.1.6 Native AA + Apex NR 2× FG** (`2560x1080`, Balanced) | `2560x1080` | FSR `3.1.6` + Apex NR V.B20 | `17.4–18.5 base (~35–38 shown)` | `15.3–16.9 base` | `52.2–57.6 ms base` | `7,267 MB` | 0 |
 | **Native `2560x1080`** (High) | `2560x1080` | None | `14.4–16.3` | `12.7–13.1` | `60.4–69.4 ms` | `6,804–6,826 MB` | 0 |
 | **FSR 4 Native AA** (`2560x1080`, High) | `2560x1080` | FSR `3.1.6` | `12.7` | `11.4` | `77.9 ms` | `6,732 MB` | 0 |
