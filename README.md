@@ -31,17 +31,23 @@ Using [`tools/probe_va.c`](tools/probe_va.c), we verified directly on real RX 57
 ### 2. WingVIn (`commit fbc70cfd`) → [`patches/wingvin-rdna1-windows.patch`](patches/wingvin-rdna1-windows.patch)
 - **`crates/pengvin-shader/src/recode/buffers.rs`**: updates Windows `ADDRESS_BIT` from `12` (bit 44) to `10` (bit 42).
 - **`apps/pengvin/src/stream_pager/{held,backing,ledger,startup}.rs`**: ports the `HostOnly` Window B RAM-twin restore fix from `bit-twins/PengVIn-for-RDNA1`.
+- **`crates/pengvin-vk/src/vk/texture_heap.rs`**: adds a 5-second VRAM OOM backoff cooldown and rate-limited warnings to eliminate `VkResult(-2)` retry storms under WDDM2 budget pressure.
+- **`crates/pengvin-gui/ui/app.slint`**: custom launcher branding (**`WingVIn RDNA 1 — Made by Mute (IDER)`**).
 
-## Verified Benchmarks (`RX 5700 XT`, `2560x1080` output, `ray_tracing = "off"`)
+## Verified Benchmarks (`RX 5700 XT`, `ray_tracing = "off"`)
 
 Test system: Ryzen 5 7500F (6c/12t), 32 GB DDR5-6000, ASRock B850M Riptide WiFi (ReBAR ON 8192 MB), Windows 11 26H2 (`26300.10253`), Adrenalin `26.12.1` (`32.0.21045.35002`).
 
 | Mode | Render Res | Provider | FPS | 1% Low | Frame Time | VRAM Used | Errors |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **TAAU 67%** | `1696x720` | Built-in TAAU | **26.6–28.2** | **22.4–25.6** | **35.6 ms** | `6,825–6,936 MB` | 0 |
-| **Native (`upscaler = "off"`)** | `2560x1080` | None | 14.4–16.3 | 12.7–13.1 | 60.4–69.4 ms | `6,804–6,826 MB` | 0 |
-| **FSR 4 Native AA** | `2560x1080` | FSR `3.1.6` | 12.7 | 11.4 | 77.9 ms | `6,732 MB` | 0 |
-| **FSR 3 Quality + 2× FG** | `1696x720` | FSR `3.1.6` + FG 2× | **21.0 base (~42 shown)** | 16.4 base | 46.6 ms base | `6,941 MB` | 0 |
+| **TAAU 67%** (`2560x1080`, High) | `1696x720` | Built-in TAAU | 26.6–28.2 | 22.4–25.6 | 35.6 ms | `6,825–6,936 MB` | 0 |
+| **TAAU 67%** (`1920x1080`, Balanced + `frame_warp`) | `1280x720` | Built-in TAAU | **30.3** *(peak 38.0)* | **24.3** | **32.6 ms** | `6,540 / 6,791 MB` | 0 |
+| **FSR 3 Quality + 2× FG** (`2560x1080`, High) | `1696x720` | FSR `3.1.6` + FG 2× | **21.0 base (~42 shown)** | 16.4 base | 46.6 ms base | `6,941 MB` | 0 |
+| **Native `2560x1080`** (Balanced, `rdna1_* = false`) | `2560x1080` | None | `21.3–23.3` | `20.9` | `42.9–44.1 ms` | `6,561 / 6,707 MB` | 0 |
+| **Native `1920x1080` (windowed)** (High) | `1920x1080` | None | `18.4–21.9` | `15.2–17.2` | `48.9–54.4 ms` | `6,789–6,804 MB` | 0 |
+| **FSR 3.1.6 Native AA + Apex NR 2× FG** (`2560x1080`, Balanced) | `2560x1080` | FSR `3.1.6` + Apex NR V.B20 | `17.4–18.5 base (~35–38 shown)` | `15.3–16.9 base` | `52.2–57.6 ms base` | `7,267 MB` | 0 |
+| **Native `2560x1080`** (High) | `2560x1080` | None | `14.4–16.3` | `12.7–13.1` | `60.4–69.4 ms` | `6,804–6,826 MB` | 0 |
+| **FSR 4 Native AA** (`2560x1080`, High) | `2560x1080` | FSR `3.1.6` | `12.7` | `11.4` | `77.9 ms` | `6,732 MB` | 0 |
 
 See [`BENCHMARKS.md`](BENCHMARKS.md) for full telemetry (temps, power, clocks, RAM, and logs).
 

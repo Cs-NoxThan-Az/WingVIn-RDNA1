@@ -127,6 +127,28 @@ index 411826c..c4e1176 100644
  }
  
  /// In place of the place function's call by caller `I` of the place-count table.
+diff --git a/crates/pengvin-gui/ui/app.slint b/crates/pengvin-gui/ui/app.slint
+index b511a28..861c733 100644
+--- a/crates/pengvin-gui/ui/app.slint
++++ b/crates/pengvin-gui/ui/app.slint
+@@ -1726,7 +1726,7 @@ component HomePage inherits Rectangle {
+                     HorizontalLayout { alignment: start; Wordmark { accessible-role: AccessibleRole.none; } }
+                 }
+                 Rectangle { height: Ink.space-2; }
+-                Rise { t: root.words; HorizontalLayout { alignment: start; Caption { text: "WingVIn " + App.version; } } }
++                Rise { t: root.words; HorizontalLayout { alignment: start; Caption { text: "WingVIn RDNA 1 · Made by Mute (IDER) · " + App.version; } } }
+                 Rectangle { height: Ink.space-4; }
+                 if App.preview != PreviewStage.none: Rise { t: root.actions; PreviewNote {} }
+                 if App.preview != PreviewStage.none: Rectangle { height: Ink.space-3; }
+@@ -5315,7 +5315,7 @@ component FluxerModal inherits Modal {
+ 
+ export component AppWindow inherits FramedWindow {
+     callback minimize-requested <=> root.request-minimize;
+-    title: "WingVIn Launcher";
++    title: "WingVIn RDNA 1 — Made by Mute (IDER)";
+     preferred-width: 1360px; preferred-height: 860px;
+     min-width: 1100px; min-height: 700px;
+     // The opening, started by Rust once the first frame shows. On Home it plays in place: the sun with the penguin
 diff --git a/crates/pengvin-shader/src/recode/buffers.rs b/crates/pengvin-shader/src/recode/buffers.rs
 index 355c172..292af13 100644
 --- a/crates/pengvin-shader/src/recode/buffers.rs
@@ -144,3 +166,77 @@ index 355c172..292af13 100644
  const LEVEL: u32 = 1 << 24;
  const FORMAT: u32 = 0x7f << 12;
  const SWIZZLE: u32 = 3 << 30;
+diff --git a/crates/pengvin-vk/src/vk/texture_heap.rs b/crates/pengvin-vk/src/vk/texture_heap.rs
+index 6f395bd..403a10d 100644
+--- a/crates/pengvin-vk/src/vk/texture_heap.rs
++++ b/crates/pengvin-vk/src/vk/texture_heap.rs
+@@ -567,6 +567,17 @@ fn place_for(
+     }
+ }
+ 
++fn oom_now_ms() -> u64 {
++    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
++    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
++}
++
++/// Monotonic deadline (ms) while new card-memory block allocations are backed off after an OOM.
++static CARD_OOM_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++/// Counter used to rate-limit OOM retry warnings.
++static CARD_OOM_WARNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++const CARD_OOM_COOLDOWN_MS: u64 = 5_000;
++
+ #[expect(
+     clippy::too_many_arguments,
+     reason = "dependency-injected core of TextureHeap::bind so spill and fallback paths run offline"
+@@ -613,6 +624,17 @@ fn bind_into(
+         if need == 0 {
+             drop(guard);
+             Some((fit, placed_in))
++        } else if oom_now_ms() < CARD_OOM_UNTIL_MS.load(std::sync::atomic::Ordering::Relaxed) {
++            drop(guard);
++            if matches!(fit, Fit::NewBlock(_))
++                && let Some((place, mem)) = pack_any_class_in(state_lock, card, req)
++            {
++                Some((Fit::Placed(place), mem))
++            } else {
++                memory_type = spill_type;
++                spilled = true;
++                None
++            }
+         } else if fits(need) {
+             growing = Some(guard);
+             Some((fit, placed_in))
+@@ -659,14 +681,25 @@ fn bind_into(
+             let Some((alt_type, alt_spilled)) = fallback else {
+                 return Err(first_err);
+             };
+-            tracing::warn!(
+-                memory_type,
+-                spilled,
+-                alt_type,
+-                alt_spilled,
+-                err = %first_err,
+-                "texture heap: allocation failed, retrying alternate memory type"
+-            );
++            if !spilled {
++                CARD_OOM_UNTIL_MS.store(
++                    oom_now_ms().saturating_add(CARD_OOM_COOLDOWN_MS),
++                    std::sync::atomic::Ordering::Relaxed,
++                );
++            }
++            let count = CARD_OOM_WARNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            if count == 0 || (count + 1) % 256 == 0 {
++                tracing::warn!(
++                    memory_type,
++                    spilled,
++                    alt_type,
++                    alt_spilled,
++                    retries = count + 1,
++                    cooldown_ms = if !spilled { CARD_OOM_COOLDOWN_MS } else { 0 },
++                    err = %first_err,
++                    "texture heap: allocation failed, retrying alternate memory type"
++                );
++            }
+             let placed = place_for(
+                 state_lock,
+                 expansion,
